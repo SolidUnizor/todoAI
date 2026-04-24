@@ -1,0 +1,92 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Intelligent Task Manager</title>
+    <script src="https://unpkg.com/htmx.org@1.9.10"></script>
+    <script defer src="https://cdn.jsdelivr.net/npm/alpinejs@3.x.x/dist/cdn.min.js"></script>
+    <style>
+        :root { --primary: #2563eb; --success: #16a34a; --danger: #dc2626; --bg: #f8fafc; }
+        body { font-family: system-ui, sans-serif; background: var(--bg); margin: 0; padding: 20px; }
+        .container { max-width: 1200px; margin: 0 auto; }
+        .card { background: white; border-radius: 8px; box-shadow: 0 1px 3px rgba(0,0,0,0.1); padding: 20px; margin-bottom: 20px; }
+        .btn { padding: 8px 16px; border: none; border-radius: 6px; cursor: pointer; font-weight: 500; }
+        .btn-primary { background: var(--primary); color: white; }
+        .btn-danger { background: var(--danger); color: white; }
+        .task-row { display: flex; align-items: center; gap: 12px; padding: 12px; border-bottom: 1px solid #e2e8f0; }
+        .task-row:last-child { border-bottom: none; }
+        .loader { display: none; width: 20px; height: 20px; border: 2px solid #ccc; border-top-color: var(--primary); border-radius: 50%; animation: spin 0.8s linear infinite; }
+        @keyframes spin { to { transform: rotate(360deg); } }
+        .htmx-request .loader { display: inline-block; }
+        .htmx-request .btn { opacity: 0.6; pointer-events: none; }
+        .badge { padding: 4px 8px; border-radius: 12px; font-size: 0.85em; font-weight: bold; }
+        .badge-high { background: #fee2e2; color: var(--danger); }
+        .badge-medium { background: #fef3c7; color: #d97706; }
+        .badge-low { background: #dcfce7; color: var(--success); }
+        .input { padding: 8px; border: 1px solid #cbd5e1; border-radius: 6px; }
+    </style>
+</head>
+<body x-data="{ showModal: false, editingTask: null }">
+<div class="container">
+    <div class="card">
+        <h1>🧠 Intelligent Task Manager</h1>
+        <form hx-post="/api/v1/tasks" hx-swap="outerHTML" hx-target="#task-list" class="grid" style="display:grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 10px;">
+            <input name="title" class="input" placeholder="Task title" required>
+            <textarea name="description" class="input" placeholder="Description"></textarea>
+            <select name="priority" class="input"><option value="low">Low</option><option value="medium" selected>Medium</option><option value="high">High</option></select>
+            <select name="status" class="input"><option value="pending">Pending</option><option value="in_progress">In Progress</option><option value="done">Done</option></select>
+            <input name="due_date" type="date" class="input">
+            <button type="submit" class="btn btn-primary">+ Add Task</button>
+        </form>
+    </div>
+
+    <div class="card">
+        <div style="display:flex; gap:10px; margin-bottom: 15px;">
+            <input id="search" class="input" placeholder="Search tasks..." style="flex:1;" oninput="loadTasks()">
+            <select id="filter-status" class="input" onchange="loadTasks()"><option value="">All Statuses</option><option value="pending">Pending</option><option value="in_progress">In Progress</option><option value="done">Done</option></select>
+            <select id="filter-priority" class="input" onchange="loadTasks()"><option value="">All Priorities</option><option value="high">High</option><option value="medium">Medium</option><option value="low">Low</option></select>
+            <button class="btn btn-primary" hx-get="/api/v1/tasks/summary" hx-swap="outerHTML" hx-target="#summary-panel">📊 Workload Summary</button>
+        </div>
+        <div id="task-list" class="card" hx-get="/api/v1/tasks" hx-trigger="load, loadTasks from:body" hx-swap="innerHTML"></div>
+    </div>
+
+    <div id="summary-panel" style="display:none;"></div>
+</div>
+
+<script>
+    function loadTasks() {
+        const params = new URLSearchParams({
+            search: document.getElementById('search').value,
+            status: document.getElementById('filter-status').value,
+            priority: document.getElementById('filter-priority').value
+        });
+        document.getElementById('task-list').innerHTML = `<div style="text-align:center; padding:20px;">Loading...</div>`;
+        fetch(`/api/v1/tasks?${params}`)
+            .then(res => res.json())
+            .then(tasks => {
+                document.getElementById('task-list').innerHTML = tasks.map(t => `
+                    <div class="task-row" x-data="{ catLoading: false, decompLoading: false, priLoading: false }">
+                        <div style="flex:1">
+                            <strong>${t.title}</strong> <span class="badge badge-${t.priority}">${t.priority}</span>
+                            <div style="font-size:0.9em; color:#64748b;">${t.description || 'No description'}</div>
+                            <div style="font-size:0.8em; color:#94a3b8;">Due: ${t.due_date ? new Date(t.due_date).toLocaleDateString() : 'No date'} | Status: ${t.status}</div>
+                        </div>
+                        <button class="btn" style="background:#e2e8f0;" @click="catLoading=true; fetch('/api/v1/tasks/${t.id}/categorize', {method:'POST'}).then(r=>r.json()).then(d=>{alert('Category: '+d.category); catLoading=false})" :disabled="catLoading">
+                            🏷️ Categorize <span x-show="catLoading" class="loader"></span>
+                        </button>
+                        <button class="btn" style="background:#e2e8f0;" @click="decompLoading=true; fetch('/api/v1/tasks/${t.id}/decompose', {method:'POST'}).then(r=>r.json()).then(d=>{alert('Subtasks: '+JSON.stringify(d.subtasks)); decompLoading=false})" :disabled="decompLoading">
+                            🔪 Decompose <span x-show="decompLoading" class="loader"></span>
+                        </button>
+                        <button class="btn" style="background:#e2e8f0;" @click="priLoading=true; fetch('/api/v1/tasks/${t.id}/priority', {method:'POST'}).then(r=>r.json()).then(d=>{alert('Suggested: '+d.priority); priLoading=false})" :disabled="priLoading">
+                            ⚡ Suggest Priority <span x-show="priLoading" class="loader"></span>
+                        </button>
+                        <button class="btn btn-danger" onclick="fetch('/api/v1/tasks/${t.id}', {method:'DELETE'}).then(()=>loadTasks())">🗑️</button>
+                    </div>
+                `).join('');
+            });
+    }
+    loadTasks();
+</script>
+</body>
+</html>
